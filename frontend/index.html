@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎭 交互式戏剧 — 晚宴</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --amber:#d4a853;--amber-glow:#f0c96d;
+  --green:#5aab7a;--blue:#6b9bd2;--rose:#c97a8a;
+  --text:#e8e6e3;--text2:#a09e9a;--muted:#6b6970;
+  --r-md:14px;
+  --t:.3s cubic-bezier(.4,0,.2,1);
+}
+html,body{height:100%;overflow:hidden}
+body{
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  background:#0d0d12;color:var(--text);
+  display:flex;flex-direction:column;
+}
+/* ===== 顶部栏 ===== */
+.topbar{
+  display:flex;align-items:center;gap:14px;padding:8px 20px;
+  background:rgba(22,22,30,.85);border-bottom:1px solid #2a2a3a;
+  backdrop-filter:blur(12px);z-index:50;flex-shrink:0;
+}
+.topbar .logo{font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.topbar .tension-wrap{flex:1;max-width:200px;margin-left:auto}
+.topbar .tension-label{font-size:10px;color:var(--text2);margin-bottom:2px;display:flex;justify-content:space-between}
+.topbar .tension-bar{height:5px;background:#2a2a3a;border-radius:3px;overflow:hidden}
+.topbar .tension-fill{height:100%;background:linear-gradient(90deg,var(--green),var(--amber),#e05555);border-radius:3px;transition:width var(--t)}
+.topbar .phase-badge{font-size:11px;padding:3px 10px;border-radius:10px;background:#1a1a26;color:var(--amber);font-weight:600;white-space:nowrap}
+.topbar .xmax-status{font-size:10px;padding:3px 8px;border-radius:10px;background:#1a1a26;white-space:nowrap}
+.topbar .xmax-status.on{color:var(--green)}
+.topbar .xmax-status.off{color:var(--text2)}
+
+/* ===== 主画面 ===== */
+.main{flex:1;position:relative;background:#000;overflow:hidden}
+.main video{width:100%;height:100%;object-fit:cover}
+
+/* ===== 单会话单画面（客厅+两真人合成图直接生成） ===== */
+.freeze-frame{
+  position:absolute;inset:0;width:100%;height:100%;
+  object-fit:cover;z-index:3;background:#000;
+}
+
+.placeholder{
+  position:absolute;inset:0;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;z-index:1;
+  background:linear-gradient(135deg,#1a1025,#0d1825,#1a1025);
+}
+.placeholder .icon{font-size:56px;margin-bottom:14px;animation:pulse 2s infinite}
+.placeholder .text{color:var(--text2);font-size:13px}
+@keyframes pulse{0%,100%{opacity:.4;transform:scale(1)}50%{opacity:.8;transform:scale(1.05)}}
+
+/* ===== 场景过渡遮罩（避免黑屏观感） ===== */
+.transition-overlay{
+  position:absolute;inset:0;z-index:3;display:none;
+  align-items:center;justify-content:center;
+  background:linear-gradient(135deg,#2a1a0e,#0d1825,#2a1a0e);
+  background-size:200% 200%;animation:shift 2s ease infinite;
+  opacity:0;transition:opacity .3s ease;
+  pointer-events:none;
+}
+.transition-overlay.show{display:flex;opacity:.92}
+.transition-overlay .t-text{
+  font-size:14px;color:#d4a853;letter-spacing:2px;
+  animation:pulse 1.5s ease infinite;
+}
+@keyframes shift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+
+/* ===== 角色气泡（画面叠加） ===== */
+.bubble{
+  position:absolute;z-index:20;max-width:260px;min-width:120px;
+  background:rgba(20,20,30,.85);
+  border:1px solid rgba(212,168,83,.35);
+  border-radius:12px;padding:10px 14px;
+  opacity:0;transform:scale(.7);pointer-events:none;
+  transition:opacity .25s ease,transform .25s ease;
+  backdrop-filter:blur(6px);
+  box-shadow:0 4px 20px rgba(0,0,0,.5);
+}
+.bubble.show{opacity:1;transform:scale(1)}
+.bubble .b-name{font-size:11px;font-weight:700;color:var(--amber);margin-bottom:3px}
+.bubble .b-text{font-size:13px;line-height:1.5;color:var(--text);word-break:break-all}
+.bubble::after{
+  content:'';position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);
+  border-left:8px solid transparent;border-right:8px solid transparent;
+  border-top:8px solid rgba(20,20,30,.85);
+}
+#bubbleLin{top:20%;left:22%;transform-origin:center bottom}
+#bubbleLin.show{transform:scale(1)}
+#bubbleChen{top:20%;right:22%;transform-origin:center bottom}
+#bubbleChen.show{transform:scale(1)}
+
+/* ===== 舞台指导（顶部中央淡入） ===== */
+.stage-director{
+  position:absolute;top:18px;left:50%;transform:translateX(-50%);
+  z-index:15;max-width:70%;
+  font-size:12px;font-style:italic;color:#c8c4bc;text-align:center;
+  background:rgba(0,0,0,.45);padding:6px 16px;border-radius:20px;
+  opacity:0;transition:opacity .4s ease;
+  pointer-events:none;
+}
+.stage-director.show{opacity:1}
+
+/* ===== 底部输入栏 ===== */
+.input-bar{
+  position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+  z-index:30;display:flex;gap:8px;width:min(560px,90%);
+  background:rgba(10,10,16,.6);border:1px solid rgba(212,168,83,.25);
+  border-radius:28px;padding:6px 8px 6px 18px;
+  backdrop-filter:blur(10px);
+  transition:border-color var(--t),box-shadow var(--t);
+}
+.input-bar:focus-within{border-color:var(--amber);box-shadow:0 0 20px rgba(212,168,83,.15)}
+.input-bar input{
+  flex:1;background:transparent;border:none;outline:none;
+  color:var(--text);font-size:14px;font-family:inherit;
+}
+.input-bar input::placeholder{color:var(--muted)}
+.input-bar button{
+  padding:8px 22px;border-radius:22px;border:none;
+  background:var(--amber);color:#0d0d12;font-weight:700;font-size:13px;
+  cursor:pointer;transition:all var(--t);font-family:inherit;white-space:nowrap;
+}
+.input-bar button:hover{background:var(--amber-glow);box-shadow:0 0 16px rgba(212,168,83,.3)}
+.input-bar button:disabled{opacity:.4;cursor:not-allowed}
+
+/* ===== 角色状态卡（右下角悬浮） ===== */
+.char-cards{
+  position:absolute;bottom:84px;right:16px;z-index:25;
+  display:flex;flex-direction:column;gap:8px;width:190px;
+}
+.char-card{
+  background:rgba(20,20,30,.78);border:1px solid #2a2a3a;
+  border-radius:12px;padding:10px 12px;backdrop-filter:blur(8px);
+}
+.char-card .c-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.char-card .c-name{font-size:13px;font-weight:700}
+.char-card .c-emo{font-size:10px;padding:1px 7px;border-radius:8px;background:rgba(212,168,83,.15);color:var(--amber)}
+.char-card .meter{margin-bottom:4px}
+.char-card .m-label{font-size:10px;color:var(--text2);display:flex;justify-content:space-between;margin-bottom:2px}
+.char-card .m-bar{height:3px;background:#2a2a3a;border-radius:2px;overflow:hidden}
+.char-card .m-fill{height:100%;border-radius:2px;transition:width .5s ease}
+.char-card .m-fill.affinity{background:linear-gradient(90deg,var(--rose),var(--amber))}
+.char-card .m-fill.awareness{background:linear-gradient(90deg,var(--blue),#a78bfa)}
+
+/* ===== 结局覆盖层 ===== */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:100;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
+.overlay.hidden{display:none}
+.overlay .card{background:#16161e;border-radius:20px;padding:40px;text-align:center;max-width:420px;width:90%;border:1px solid #2a2a3a}
+.overlay .card h2{font-size:28px;margin-bottom:8px}
+.overlay .card .ending-type{font-size:16px;color:var(--amber);margin-bottom:16px}
+.overlay .card .stats{font-size:13px;color:var(--text2);margin-bottom:24px;line-height:1.8}
+.overlay .card button{padding:12px 32px;border-radius:20px;border:none;background:var(--amber);color:#0d0d12;font-size:15px;font-weight:700;cursor:pointer}
+
+/* ===== 加载 / Toast ===== */
+.loading{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:8px;padding:8px 18px;border-radius:20px;background:rgba(0,0,0,.7);font-size:12px;color:var(--text2);backdrop-filter:blur(8px)}
+.spinner{width:14px;height:14px;border:2px solid #2a2a3a;border-top-color:var(--amber);border-radius:50%;animation:spin .6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.toast{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:200;padding:9px 22px;border-radius:18px;font-size:12px;font-weight:600;animation:toastIn .3s ease,toastOut .3s ease 2.7s forwards;pointer-events:none}
+.toast.error{background:#e05555;color:#fff}
+.toast.info{background:var(--blue);color:#fff}
+@keyframes toastIn{from{opacity:0;transform:translateX(-50%) translateY(-10px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes toastOut{from{opacity:1}to{opacity:0}}
+</style>
+</head>
+<body>
+
+<!-- 顶部栏 -->
+<div class="topbar">
+  <div class="logo">🎭 <span>交互式戏剧</span></div>
+  <div class="tension-wrap">
+    <div class="tension-label"><span>戏剧张力</span><span id="tensionValue">0%</span></div>
+    <div class="tension-bar"><div class="tension-fill" id="tensionFill" style="width:0%"></div></div>
+  </div>
+  <div class="phase-badge" id="phaseBadge">开场</div>
+  <div class="xmax-status off" id="xmaxStatus">⦿ 连接中</div>
+</div>
+
+<!-- 主画面 -->
+<div class="main" id="mainStage">
+  <div class="placeholder" id="videoPlaceholder">
+    <div class="icon">🎬</div>
+    <div class="text" id="placeholderText">正在连接 Xmax 实时视频...</div>
+  </div>
+
+  <!-- 单会话单屏：输入"客厅+两真人"合成图，Xmax 直接生成整段动态视频 -->
+  <video id="xmaxOutput" style="display:none" autoplay playsinline muted></video>
+  <!-- 定格帧（生成完成后画面定格，避免无限演化增殖） -->
+  <img class="freeze-frame" id="freezeFrame" style="display:none" alt="">
+
+  <!-- 角色气泡（画面叠加） -->
+  <div class="bubble" id="bubbleLin">
+    <div class="b-name">🌸 林悦</div>
+    <div class="b-text" id="bubbleLinText"></div>
+  </div>
+  <div class="bubble" id="bubbleChen">
+    <div class="b-name">💼 陈远</div>
+    <div class="b-text" id="bubbleChenText"></div>
+  </div>
+
+  <!-- 舞台指导 -->
+  <div class="stage-director" id="stageDirector"></div>
+
+  <!-- 场景过渡遮罩（避免黑屏） -->
+  <div class="transition-overlay" id="transitionOverlay">
+    <div class="t-text">🎬 场景切换中...</div>
+  </div>
+
+  <!-- 角色状态卡 -->
+  <div class="char-cards" id="charCards"></div>
+
+  <!-- 底部输入栏 -->
+  <div class="input-bar">
+    <input type="text" id="playerInput" placeholder="输入你想说的话..." disabled>
+    <button id="sendBtn" disabled>发送</button>
+  </div>
+</div>
+
+<!-- 结局 -->
+<div class="overlay hidden" id="endingOverlay">
+  <div class="card">
+    <h2>🎭 演出结束</h2>
+    <div class="ending-type" id="endingType"></div>
+    <div class="stats" id="endingStats"></div>
+    <button onclick="location.reload()">🔄 重新开始</button>
+  </div>
+</div>
+
+<div class="loading" id="loadingIndicator" style="display:none">
+  <div class="spinner"></div> NPC 正在思考...
+</div>
+
+<div id="toastContainer"></div>
+
+<script type="module">
+import { createXmaxClient, models } from 'https://cdn.jsdelivr.net/npm/@xmaxai/sdk@1.1.5/+esm';
+
+const API_BASE = 'http://localhost:5050';
+
+async function apiGet(path) {
+  const res = await fetch(API_BASE + path);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+async function apiPost(path, body) {
+  const res = await fetch(API_BASE + path, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+async function apiGetBlob(path) {
+  const res = await fetch(API_BASE + path);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.blob();
+}
+
+function showToast(msg, type='info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  document.getElementById('toastContainer').appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+// ============ Xmax 双会话视频管理器 ============
+// 核心：林悦、陈远各一个独立 Xmax 会话（各自单人输入图 + prompt 不提对方），
+// 避免 x2.0 在多人场景的人物增殖。左半屏林悦、右半屏陈远。
+class XmaxManager {
+  constructor() {
+    this.client = null;
+    this.connected = false;
+    this.session = null;
+    this.ready = false;
+    this.frozen = false;
+    this.charRefUrl = '';
+    this.lastFrameUrl = '';
+    this.inputBlob = null;
+    this.model = null;
+    this.freezeTimer = null;
+  }
+
+  async init() {
+    const ph = document.getElementById('videoPlaceholder');
+    const pt = document.getElementById('placeholderText');
+    try {
+      pt.textContent = '正在获取 Xmax 密钥...';
+      const keyData = await apiGet('/api/xmax/realtime-key');
+      if (!keyData.temporaryApiKey) throw new Error('无临时密钥');
+
+      pt.textContent = '正在创建 Xmax 客户端...';
+      // 关键：显式指定国际站 baseUrl（与后端临时 key 同站 api.xmaxai.com）。
+      // SDK 默认连 CN 站 cloud.xmax.22duck.cn，用国际 key 走 CN 站模型会导致生成黑屏。
+      this.client = createXmaxClient({
+        apiKey: keyData.temporaryApiKey,
+        baseUrl: 'https://api.xmaxai.com/open/api/v1',
+        onError: (m, e) => console.error('[Xmax]', m, e),
+      });
+      this.model = models.realtime('x2.0');
+
+      // 输入源 = 客厅+两真人合成图（game_scene.png），Xmax 直接生成整段动态视频
+      pt.textContent = '正在加载场景...';
+      const sceneBlob = await apiGetBlob('/api/scene/image');
+      this.inputBlob = sceneBlob;
+
+      // 上传输入图到云端作 refImageUrl（与输入同图，锁定人物与场景）
+      try {
+        const file = new File([sceneBlob], 'scene.png', { type: 'image/png' });
+        const up = await this.client.files.uploadImage(file);
+        this.charRefUrl = up.url;
+        console.log('[Xmax] 场景图已上传:', up.url.substring(0, 60));
+      } catch (e) { console.warn('[Xmax] 场景图上传失败（继续）:', e.message); this.charRefUrl = ''; }
+
+      pt.textContent = 'Xmax 2.0 正在生成游戏画面...';
+      const out = document.getElementById('xmaxOutput');
+      this.session = await this.client.realtime.connectMedia(sceneBlob, {
+        model: this.model,
+        stream: { width: 1472, height: 832, fps: 24 },
+        context: {
+          // 关键：prompt 不提任何人物名字/数量/两人，避免模型增殖。
+          // 只描述场景氛围与自然动作，人物保持输入图中已有的两人。
+          prompt: 'A cozy living room at warm evening light. The two people in the scene stay exactly as they are, keep the same appearance and positions, moving and talking naturally with subtle gestures, fixed camera, photorealistic.',
+          ...(this.charRefUrl ? { refImageUrl: this.charRefUrl } : {}),
+        },
+        render: { localContainer: null, remoteContainer: null, mirror: false },
+        autoStart: true,
+        onRemoteStream: (stream) => {
+          out.srcObject = stream;
+          out.style.display = 'block';
+          out.play().catch(() => {});
+          document.getElementById('freezeFrame').style.display = 'none';
+          this.ready = true;
+          this.frozen = false;
+          document.getElementById('transitionOverlay').classList.remove('show');
+        },
+        onStateChange: (st) => {
+          if (st === 'running') { this.setConnected(true); }
+        },
+        onRoomEvent: (event) => {
+          if (event.event === 'video_completed') {
+            console.log('[Xmax] 动作段完成');
+            // 定格：动作段完成后 6 秒定格（避免无限演化增殖）
+            clearTimeout(this.freezeTimer);
+            this.freezeTimer = setTimeout(() => this.freezeAndStop(), 6000);
+          }
+        },
+        onError: (m) => console.error('[Xmax]', m),
+        onDisconnect: () => { this.ready = false; },
+      });
+      // 初始生成完成兜底：50 秒后未自动定格则强制定格
+      clearTimeout(this.freezeTimer);
+      this.freezeTimer = setTimeout(() => this.freezeAndStop(), 50000);
+      this.setConnected(true);
+      ph.style.display = 'none';
+    } catch (e) {
+      console.error('[Xmax] 失败:', e);
+      this.setConnected(false);
+      pt.textContent = 'Xmax 未连接，对话功能正常';
+      showToast('⚠️ Xmax 未连接（对话正常）', 'error');
+    }
+  }
+
+  setConnected(v) {
+    this.connected = v;
+    const el = document.getElementById('xmaxStatus');
+    el.textContent = v ? '⦿ Xmax 在线' : '⦿ Xmax 离线';
+    el.className = 'xmax-status ' + (v ? 'on' : 'off');
+  }
+
+  // ===== 定格机制：截取当前帧 → 定格显示 → 停止输出（防增殖） =====
+  async captureFrame() {
+    const out = document.getElementById('xmaxOutput');
+    const freezeEl = document.getElementById('freezeFrame');
+    try {
+      if (!out.srcObject || !out.videoWidth) return false;
+      const c = document.createElement('canvas');
+      c.width = out.videoWidth; c.height = out.videoHeight;
+      c.getContext('2d').drawImage(out, 0, 0);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+      if (!blob) return false;
+      freezeEl.src = URL.createObjectURL(blob);
+      freezeEl.style.display = 'block';
+      // 上传定格帧作下一段参考（从定格帧继续，保持人物一致）
+      try {
+        const file = new File([blob], 'frame.jpg', { type: 'image/jpeg' });
+        const up = await this.client.files.uploadImage(file);
+        this.lastFrameUrl = up.url;
+      } catch (e) { console.warn('[Xmax] 定格帧上传失败:', e.message); }
+      return true;
+    } catch (e) {
+      console.warn('[Xmax] 截帧失败:', e.message);
+      return false;
+    }
+  }
+
+  async freezeAndStop() {
+    if (!this.session) return;
+    clearTimeout(this.freezeTimer);
+    this.freezeTimer = null;
+    if (this.frozen) return;
+    const ok = await this.captureFrame();
+    if (!ok) return;
+    try { await this.session.stopGeneration(); } catch (e) {}
+    this.ready = false;
+    this.frozen = true;
+    console.log('[Xmax] 已定格（等待下一段对话）');
+  }
+
+  // 更新场景（prompt）——下一段对话从定格帧继续
+  async updatePrompt(prompt) {
+    if (!this.session) return;
+    try {
+      document.getElementById('transitionOverlay').classList.add('show');
+      this._overlayTimer = setTimeout(() => {
+        document.getElementById('transitionOverlay').classList.remove('show');
+      }, 2500);
+      const startOpts = { prompt, preserveRemoteOutput: true };
+      if (this.lastFrameUrl) startOpts.refImageUrl = this.lastFrameUrl;
+      else if (this.charRefUrl) startOpts.refImageUrl = this.charRefUrl;
+      await this.session.start(startOpts);
+      clearTimeout(this.freezeTimer);
+      this.freezeTimer = setTimeout(() => this.freezeAndStop(), 60000);
+      console.log('[Xmax] 场景重建:', prompt.substring(0, 40));
+    } catch (e) {
+      // start 失败：轨道死了就重建会话
+      const out = document.getElementById('xmaxOutput');
+      const tr = out.srcObject && out.srcObject.getVideoTracks()[0];
+      if (!tr || tr.readyState === 'ended') {
+        console.warn('[Xmax] 流已断，重建会话:', e.message);
+        await this._restart();
+      } else {
+        try {
+          const startOpts = { prompt };
+          if (this.lastFrameUrl) startOpts.refImageUrl = this.lastFrameUrl;
+          else if (this.charRefUrl) startOpts.refImageUrl = this.charRefUrl;
+          await this.session.start(startOpts);
+          console.log('[Xmax] 重试 start 成功');
+        } catch (e2) {
+          console.warn('[Xmax] 更新失败:', e2.message);
+          await this._restart();
+        }
+      }
+    }
+  }
+
+  // 重建会话（从原始输入图重新开始）
+  async _restart() {
+    try { await this.session?.disconnect(); } catch (e) {}
+    this.session = null;
+    this.ready = false;
+    const pt = document.getElementById('placeholderText');
+    try {
+      pt.textContent = '正在重建画面...';
+      await this.init();
+    } catch (e) {
+      console.error('[Xmax] 重建失败:', e.message);
+    }
+  }
+
+  // 连接异常时整体重连
+  async reconnect() {
+    await this._restart();
+  }
+
+  // ===== 角色移动（sendTracks 轨迹控制） =====
+  sceneW = 1280; sceneH = 720;
+  streamW = 1472; streamH = 832;
+  charPos = { '林悦': [480, 468], '陈远': [800, 454] };
+
+  scenePoints = {
+    '林悦初始': [480, 468], '陈远初始': [800, 454],
+    '画面中央': [640, 475], '吧台位置': [1049, 432],
+    '沙发左': [384, 489], '沙发右': [896, 489],
+  };
+
+  toStreamCoord(p) {
+    return [Math.round(p[0] * this.streamW / this.sceneW),
+            Math.round(p[1] * this.streamH / this.sceneH)];
+  }
+
+  parseAction(actionText) {
+    if (!actionText) return [];
+    const sp = this.scenePoints;
+    const segments = actionText.split(/[；;，,、。]/).map(s => s.trim()).filter(s => s.length > 1);
+    const actions = [];
+
+    for (const seg of segments) {
+      let charName = null;
+      if (seg.includes('林悦')) charName = '林悦';
+      else if (seg.includes('陈远')) charName = '陈远';
+      if (!charName) continue;
+
+      let target = null;
+      if (seg.includes('吧台') || seg.includes('倒酒') || seg.includes('拿酒') || seg.includes('开酒')) {
+        target = sp['吧台位置'];
+      } else if (seg.includes('沙发')) {
+        target = charName === '林悦' ? sp['沙发左'] : sp['沙发右'];
+      } else if (seg.includes('走近') || seg.includes('走向') || seg.includes('靠近') ||
+                 seg.includes('走到') || seg.includes('走回') || seg.includes('中央')) {
+        target = sp['画面中央'];
+      } else if (seg.includes('回到') || seg.includes('返回') || seg.includes('原位')) {
+        target = charName === '林悦' ? sp['林悦初始'] : sp['陈远初始'];
+      }
+      if (target) actions.push({ charName, target });
+    }
+    return actions;
+  }
+
+  genPath(from, to, durationMs = 1500) {
+    const n = Math.max(10, Math.round(durationMs / 30));
+    const points = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const ease = 1 - Math.pow(1 - t, 2);
+      points.push([from[0] + (to[0] - from[0]) * ease, from[1] + (to[1] - from[1]) * ease]);
+    }
+    return points;
+  }
+
+  async moveCharacter(charName, target) {
+    if (!this.session || !this.ready) return false;
+    try {
+      const from = this.charPos[charName] || [640, 475];
+      const fromStream = this.toStreamCoord(from);
+      const toStream = this.toStreamCoord(target);
+      const midStream = this.toStreamCoord(this.scenePoints['画面中央']);
+      const path = this.genPath(fromStream, midStream, 700).concat(this.genPath(midStream, toStream, 800).slice(1));
+
+      for (const p of path) {
+        await this.session.sendTracks([p]);
+        await new Promise(r => setTimeout(r, 30));
+      }
+      this.charPos[charName] = [...target];
+      console.log(`[Xmax] ${charName} 移动至 (${target[0]}, ${target[1]})，共 ${path.length} 点`);
+      return true;
+    } catch (e) {
+      console.warn(`[Xmax] ${charName} 轨迹失败:`, e.message);
+      return false;
+    }
+  }
+
+  async executeAction(actionText) {
+    const actions = this.parseAction(actionText);
+    if (!actions.length) {
+      console.log('[Xmax] 无动作指令:', actionText || '(空)');
+      return;
+    }
+    await new Promise(r => setTimeout(r, 500));
+    for (const action of actions) {
+      await this.moveCharacter(action.charName, action.target);
+    }
+  }
+}}
+
+// ============ 游戏 ============
+class Game {
+  constructor() {
+    this.sessionId = null;
+    this.isLoading = false;
+    this.xmax = new XmaxManager();
+  }
+
+  async init() {
+    try {
+      const data = await apiGet('/api/game/init');
+      this.sessionId = data.session_id;
+      this.updateUI(data);
+      this.enableInput(true);
+      showToast('欢迎来到晚宴。你按响了门铃...', 'info');
+      this.xmax.init();
+      // 初始画面由 connectMedia 的 context.prompt 驱动，无需额外 update
+    } catch (e) { showToast('初始化失败: ' + e.message, 'error'); }
+  }
+
+  async interact(text) {
+    if (this.isLoading || !this.sessionId) return;
+    this.isLoading = true; this.setLoading(true);
+    try {
+      const data = await apiPost('/api/game/interact', { session_id: this.sessionId, text });
+      this.updateUI(data);
+      // 双会话：只更新说话者的画面（prompt 动作），非说话者保持
+      const speaking = data.speaking_char;
+      const hasMove = !!(data.action_instructions &&
+        /(走向|走到|走回|站起|起身|吧台|沙发)/.test(data.action_instructions));
+      // 动作 prompt：说话者的动作描述（非说话者不更新，保持自然）
+      if (data.xmax_prompt && speaking && this.xmax.sessions[speaking]) {
+        await this.xmax.updateCharPrompt(speaking, data.xmax_prompt, hasMove);
+      }
+      // 移动后发送轨迹（sendTracks 需要任务运行中）
+      if (data.action_instructions) await this.xmax.executeAction(data.action_instructions);
+      if (data.is_ending) this.showEnding(data);
+    } catch (e) { showToast('对话失败: ' + e.message, 'error'); }
+    finally { this.isLoading = false; this.setLoading(false); }
+  }
+
+  updateUI(data) {
+    const st = data.state || {};
+    // 张力 & 阶段
+    document.getElementById('tensionFill').style.width = (st.tension||0) + '%';
+    document.getElementById('tensionValue').textContent = Math.round(st.tension||0) + '%';
+    const pm = {opening:'开场',affinity:'试探',therapy:'深谈',climax:'高潮',ending:'结局'};
+    document.getElementById('phaseBadge').textContent = pm[st.phase]||st.phase;
+
+    // 气泡
+    this.showDialogueBubbles(data.dialogue, data.speaking_char);
+
+    // 舞台指导
+    if (data.stage_direction) this.showStageDirection(data.stage_direction);
+
+    // 角色状态卡
+    this.updateCharCards(st.characters||{});
+  }
+
+  // ---- 台词气泡 ----
+  showDialogueBubbles(dialogue, speaker) {
+    const lin = document.getElementById('bubbleLin');
+    const chen = document.getElementById('bubbleChen');
+    const linText = document.getElementById('bubbleLinText');
+    const chenText = document.getElementById('bubbleChenText');
+
+    const linLine = dialogue && dialogue['林悦'] ? dialogue['林悦'] : null;
+    const chenLine = dialogue && dialogue['陈远'] ? dialogue['陈远'] : null;
+
+    if (linLine) { linText.textContent = linLine; lin.classList.add('show'); }
+    if (chenLine) { chenText.textContent = chenLine; chen.classList.add('show'); }
+
+    // 6 秒后淡出
+    setTimeout(() => {
+      if (linLine) lin.classList.remove('show');
+      if (chenLine) chen.classList.remove('show');
+    }, 6000);
+  }
+
+  // ---- 舞台指导 ----
+  showStageDirection(text) {
+    const el = document.getElementById('stageDirector');
+    el.textContent = '🎬 ' + text;
+    el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), 3500);
+  }
+
+  // ---- 角色状态卡 ----
+  updateCharCards(chars) {
+    const container = document.getElementById('charCards');
+    container.innerHTML = '';
+    const emojis = {'林悦':'🌸','陈远':'💼'};
+    const emo = {neutral:'平静',happy:'开心',sad:'悲伤',angry:'愤怒',anxious:'焦虑',surprised:'惊讶',guilty:'内疚',defensive:'防御',hurt:'受伤',cold:'冷淡',pleading:'恳求'};
+    for (const [name, d] of Object.entries(chars)) {
+      const card = document.createElement('div');
+      card.className = 'char-card';
+      card.innerHTML =
+        `<div class="c-head">${emojis[name]||'👤'} <span class="c-name">${name}</span> <span class="c-emo">${emo[d.emotion]||d.emotion}</span></div>` +
+        `<div class="meter"><div class="m-label"><span>好感</span><span>${Math.round(d.affinity)}</span></div><div class="m-bar"><div class="m-fill affinity" style="width:${d.affinity}%"></div></div></div>` +
+        `<div class="meter"><div class="m-label"><span>认知</span><span>${Math.round(d.awareness)}</span></div><div class="m-bar"><div class="m-fill awareness" style="width:${d.awareness}%"></div></div></div>`;
+      container.appendChild(card);
+    }
+  }
+
+  showEnding(data) {
+    const st = data.state||{};
+    const nm = {reconciliation:'💕 和解',separation:'💔 分离',unresolved:'😶 悬而未决'};
+    document.getElementById('endingType').textContent = nm[st.ending_type]||'结束';
+    document.getElementById('endingStats').innerHTML =
+      '戏剧张力: '+Math.round(st.tension||0)+'%<br>揭开秘密: '+(st.revealed_secrets||[]).length+' 个<br>节拍数: '+(st.beat||0);
+    document.getElementById('endingOverlay').classList.remove('hidden');
+    this.enableInput(false);
+  }
+
+  enableInput(v) {
+    document.getElementById('playerInput').disabled = !v;
+    document.getElementById('sendBtn').disabled = !v;
+  }
+  setLoading(v) {
+    document.getElementById('loadingIndicator').style.display = v ? 'flex' : 'none';
+  }
+}
+
+// ============ 启动 ============
+const game = new Game();
+window.game = game;  // 调试：暴露到控制台
+const sendBtn = document.getElementById('sendBtn');
+const input = document.getElementById('playerInput');
+
+sendBtn.addEventListener('click', () => {
+  const t = input.value.trim();
+  if (!t) return;
+  input.value = '';
+  game.interact(t);
+});
+input.addEventListener('keydown', e => { if (e.key === 'Enter') sendBtn.click(); });
+
+game.init();
+console.log('🎭 沉浸式交互戏剧启动');
+</script>
+</body>
+</html>
