@@ -25,7 +25,7 @@ source .venv/bin/activate
 # 检查依赖是否安装
 if ! python -c "import flask, flask_cors, requests, PIL" 2>/dev/null; then
   echo "📦 正在安装依赖..."
-  pip install -q flask flask-cors requests pillow
+  pip install -q -r requirements.txt
 fi
 
 # 检查端口 5050 是否已被占用（说明服务器已在运行）

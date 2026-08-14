@@ -292,6 +292,16 @@ class XmaxManager {
     const freezeEl = document.getElementById('freezeFrame');
     freezeEl.src = API_BASE + '/api/scene/image';
     freezeEl.style.display = 'block';
+    // 连接超时兜底：18 秒内连不上就明确标记离线，避免永远停在"连接中"
+    const connectTimeout = setTimeout(() => {
+      if (!this.ready) {
+        console.warn('[Xmax] 连接超时，切换离线模式');
+        this.setConnected(false);
+        ph.style.display = 'none';
+        freezeEl.style.display = 'block';
+        showToast('⚠️ Xmax 视频连接超时（已切换静态场景，对话正常）', 'error');
+      }
+    }, 18000);
     try {
       pt.textContent = '正在获取 Xmax 密钥...';
       const keyData = await apiGet('/api/xmax/realtime-key');
@@ -361,9 +371,13 @@ class XmaxManager {
       this.freezeTimer = setTimeout(() => this.freezeAndStop(), 50000);
       this.setConnected(true);
       ph.style.display = 'none';
+      clearTimeout(connectTimeout);
     } catch (e) {
+      clearTimeout(connectTimeout);
       console.error('[Xmax] 失败:', e);
       this.setConnected(false);
+      ph.style.display = 'none';
+      freezeEl.style.display = 'block';
       pt.textContent = 'Xmax 未连接，已切换到静态场景画面';
       showToast('⚠️ Xmax 未连接（已显示静态场景，对话正常）', 'error');
     }
@@ -559,7 +573,7 @@ class XmaxManager {
       await this.moveCharacter(action.charName, action.target);
     }
   }
-}}
+}
 
 // ============ 游戏 ============
 class Game {
