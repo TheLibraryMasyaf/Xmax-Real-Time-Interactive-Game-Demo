@@ -315,14 +315,20 @@ AI Game/
 
 ### 技术架构（已实现）
 
+> 单屏单会话：林悦（左）与陈远（右）同在一个画面，所有对话与动作都发生在这一个画面里。
+
 ```
-玩家输入 → DeepSeek LLM（生成台词+舞台指导+action_instructions）
+玩家输入 → DeepSeek LLM（生成台词 + 舞台指导 + action_instructions）
                 ↓
-       戏剧管理器（张力/好感度/自我认知/阶段推进）
+       戏剧管理器（张力 / 好感度 / 自我认知 / 阶段推进）
                 ↓
-       角色移动（sendTracks 轨迹控制：走向吧台/沙发/中央）
+       prompt_builder（单屏 prompt：两人同框 + 说话者动作 + 倾听者反应）
                 ↓
-       Xmax 2.0（stopGeneration+start 生成带动作的视频段）
+       角色移动（sendTracks 轨迹控制：走向吧台 / 沙发 / 中央）
+                ↓
+       Xmax 2.0（stopGeneration + start 生成带动作的视频段）
                 ↓
        游戏画面渲染 + 台词气泡 + 角色状态卡
 ```
+
+> 交互补充：玩家超过 25 秒未输入时，前端自动调用 `/api/game/tick`，NPC 自行推进剧情（"沉默也是输入"）。

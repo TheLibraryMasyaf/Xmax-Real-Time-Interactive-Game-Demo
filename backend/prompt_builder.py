@@ -39,8 +39,7 @@ LISTENER_ACTIONS = {
     "happy": "微笑点头，身体放松",
 }
 
-# ============ 氛围（单人视角，绝不出现"两人/彼此/对方"） ============
-# 关键：prompt 中出现"两人"会诱导模型生成第二人！
+# ============ 氛围（单屏：两人同框） ============
 MOODS = {
     "opening": "暖光，表面友好气氛微妙",
     "affinity": "暖光，气氛微妙而安静",
@@ -49,72 +48,61 @@ MOODS = {
     "ending": "光线渐暗，宁静",
 }
 
-# ============ 敏感词（单人会话 prompt 中禁止出现，会诱导增殖） ============
-# 直接提"两人"会生成第二人；"对视/对望/互相/彼此"等隐含双人互动的词同样危险
-FORBIDDEN_WORDS = [
-    "两人", "两个人", "彼此", "对方", "他们", "他俩", "双方", "另一个", "另外一个人",
-    "对视", "对望", "互相", "相对而立", "面对面",
-]
-
-# ============ 人物锁定（精简，关键） ============
-# 双会话分屏：每个会话只生成一个人物，prompt 绝不提人数/他人。
-# 只说"画面中的单人保持自然动作"，避免模型增殖出第二人。
+# ============ 人物锁定（单屏双人） ============
+# 单屏单会话：林悦（左）与陈远（右）同在一个画面，所有对话与动作都发生在此画面。
 IDENTITY_LOCK = (
-    "The single person in the scene keeps the exact same appearance, "
-    "moves naturally and talks with subtle gestures, fixed camera, "
-    "no new people, no duplicates."
+    "画面中的林悦和陈远保持原有外貌与站位，自然动作与交谈，镜头固定，"
+    "不新增人物，不复制人物"
 )
 
 
 def build_xmax_prompt(drama: DramaManager, speaker: str | None = None,
                       spoken_text: str = "", stage_direction: str = "",
                       action_text: str = "") -> str:
-    """构建精简 prompt（目标 < 450 字节，为 refImageUrl 腾空间）
+    """构建单屏 prompt（目标精简，为 refImageUrl 腾空间）
 
-    双会话分屏模式：每个 Xmax 会话只生成一个角色。
-    因此 prompt 中绝不出现任何角色名字、绝不提及"另一个人/两个人"，
-    否则模型会在单人画面里增殖出第二人。
+    单屏单会话：林悦、陈远同框，prompt 明确两人身份与站位，
+    驱动说话者动作 + 倾听者反应，锁定人物防止增殖。
     """
     state = drama.state
 
     parts = [f"客厅，{MOODS.get(state.phase, MOODS['opening'])}"]
 
-    # 单人锁定（最重要）
+    # 双人锁定（最重要）
     parts.append(IDENTITY_LOCK)
 
-    # 说话者动作（不含名字——画面中的单人就是说话者）
+    # 说话者动作（含名字）
     if speaker:
         action = _speaker_action(drama, speaker)
         if action:
-            parts.append(action)
+            parts.append(f"{speaker}：{action}")
 
-    # 关键动作（清理名字 + 敏感词）
+    # 倾听者反应（含名字）
+    if speaker:
+        listener = _listener_action(drama, speaker)
+        if listener:
+            parts.append(listener)
+
+    # 关键动作（保留角色名字，清理多余标点）
     if action_text:
-        clean_action = _sanitize_action_text(action_text)
+        clean_action = _clean_action_text(action_text)
         if clean_action:
             parts.append(clean_action)
 
-    # 口型同步（不含名字）
+    # 口型同步
     if speaker:
         parts.append("说话时口型同步")
 
     parts.append("写实电影风格")
 
     prompt = "。".join(p for p in parts if p)
-    # 最终保险：全量过滤敏感词（防止任何残留"两人/彼此/对方"诱导增殖）
-    for w in FORBIDDEN_WORDS:
-        prompt = prompt.replace(w, "")
     prompt = prompt.replace("。。", "。")
     return prompt
 
 
-def _sanitize_action_text(action_text: str) -> str:
-    """清理动作文本：去掉角色名字和所有会诱导增殖的敏感词"""
-    clean = action_text.replace("林悦", "").replace("陈远", "")
-    for w in FORBIDDEN_WORDS:
-        clean = clean.replace(w, "")
-    clean = clean.strip(" ，,。、")
-    return clean
+def _clean_action_text(action_text: str) -> str:
+    """清理动作文本：去掉首尾多余标点，保留角色名字"""
+    return action_text.strip(" ，,。、")
 
 
 def _speaker_action(drama: DramaManager, speaker: str) -> str:

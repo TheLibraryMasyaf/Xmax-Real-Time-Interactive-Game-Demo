@@ -239,7 +239,7 @@ body{
 <script type="module">
 import { createXmaxClient, models } from 'https://cdn.jsdelivr.net/npm/@xmaxai/sdk@1.1.5/+esm';
 
-const API_BASE = 'http://localhost:5050';
+const API_BASE = window.location.origin || 'http://localhost:5050';
 
 async function apiGet(path) {
   const res = await fetch(API_BASE + path);
@@ -268,9 +268,9 @@ function showToast(msg, type='info') {
   setTimeout(() => el.remove(), 3000);
 }
 
-// ============ Xmax 双会话视频管理器 ============
-// 核心：林悦、陈远各一个独立 Xmax 会话（各自单人输入图 + prompt 不提对方），
-// 避免 x2.0 在多人场景的人物增殖。左半屏林悦、右半屏陈远。
+// ============ Xmax 单屏视频管理器 ============
+// 核心：林悦（左）、陈远（右）同在一个画面里，单会话生成整段动态视频。
+// 所有对话与动作都发生在这一个画面中（不再是双会话分屏）。
 class XmaxManager {
   constructor() {
     this.client = null;
@@ -288,6 +288,10 @@ class XmaxManager {
   async init() {
     const ph = document.getElementById('videoPlaceholder');
     const pt = document.getElementById('placeholderText');
+    // 立即用静态场景图作初始画面（Xmax 连接期间的兜底背景）
+    const freezeEl = document.getElementById('freezeFrame');
+    freezeEl.src = API_BASE + '/api/scene/image';
+    freezeEl.style.display = 'block';
     try {
       pt.textContent = '正在获取 Xmax 密钥...';
       const keyData = await apiGet('/api/xmax/realtime-key');
@@ -360,8 +364,8 @@ class XmaxManager {
     } catch (e) {
       console.error('[Xmax] 失败:', e);
       this.setConnected(false);
-      pt.textContent = 'Xmax 未连接，对话功能正常';
-      showToast('⚠️ Xmax 未连接（对话正常）', 'error');
+      pt.textContent = 'Xmax 未连接，已切换到静态场景画面';
+      showToast('⚠️ Xmax 未连接（已显示静态场景，对话正常）', 'error');
     }
   }
 
@@ -562,7 +566,10 @@ class Game {
   constructor() {
     this.sessionId = null;
     this.isLoading = false;
+    this.isEnding = false;
     this.xmax = new XmaxManager();
+    this.silenceTimer = null;
+    this.SILENCE_MS = 25000;
   }
 
   async init() {
@@ -574,28 +581,58 @@ class Game {
       showToast('欢迎来到晚宴。你按响了门铃...', 'info');
       this.xmax.init();
       // 初始画面由 connectMedia 的 context.prompt 驱动，无需额外 update
+      this.armSilenceTimer();
     } catch (e) { showToast('初始化失败: ' + e.message, 'error'); }
   }
 
   async interact(text) {
     if (this.isLoading || !this.sessionId) return;
+    this.clearSilenceTimer();
     this.isLoading = true; this.setLoading(true);
     try {
       const data = await apiPost('/api/game/interact', { session_id: this.sessionId, text });
-      this.updateUI(data);
-      // 双会话：只更新说话者的画面（prompt 动作），非说话者保持
-      const speaking = data.speaking_char;
-      const hasMove = !!(data.action_instructions &&
-        /(走向|走到|走回|站起|起身|吧台|沙发)/.test(data.action_instructions));
-      // 动作 prompt：说话者的动作描述（非说话者不更新，保持自然）
-      if (data.xmax_prompt && speaking && this.xmax.sessions[speaking]) {
-        await this.xmax.updateCharPrompt(speaking, data.xmax_prompt, hasMove);
-      }
-      // 移动后发送轨迹（sendTracks 需要任务运行中）
-      if (data.action_instructions) await this.xmax.executeAction(data.action_instructions);
+      await this._applyTurn(data);
       if (data.is_ending) this.showEnding(data);
     } catch (e) { showToast('对话失败: ' + e.message, 'error'); }
-    finally { this.isLoading = false; this.setLoading(false); }
+    finally {
+      this.isLoading = false; this.setLoading(false);
+      this.armSilenceTimer();
+    }
+  }
+
+  // 玩家沉默时，NPC 自行推进剧情（对标 Façade 的"沉默也是输入"）
+  async tick() {
+    if (this.isLoading || !this.sessionId || this.isEnding) { this.armSilenceTimer(); return; }
+    this.clearSilenceTimer();
+    this.isLoading = true; this.setLoading(true);
+    try {
+      const data = await apiPost('/api/game/tick', { session_id: this.sessionId });
+      showToast('你保持沉默，两人继续交谈…', 'info');
+      await this._applyTurn(data);
+      if (data.is_ending) this.showEnding(data);
+    } catch (e) { console.warn('沉默推进失败:', e.message); }
+    finally {
+      this.isLoading = false; this.setLoading(false);
+      this.armSilenceTimer();
+    }
+  }
+
+  // 统一处理一轮响应：更新 UI + 驱动画面 + 移动
+  async _applyTurn(data) {
+    this.updateUI(data);
+    if (data.xmax_prompt) {
+      await this.xmax.updatePrompt(data.xmax_prompt);
+    }
+    if (data.action_instructions) await this.xmax.executeAction(data.action_instructions);
+  }
+
+  armSilenceTimer() {
+    this.clearSilenceTimer();
+    if (this.isEnding) return;
+    this.silenceTimer = setTimeout(() => this.tick(), this.SILENCE_MS);
+  }
+  clearSilenceTimer() {
+    if (this.silenceTimer) { clearTimeout(this.silenceTimer); this.silenceTimer = null; }
   }
 
   updateUI(data) {
@@ -668,6 +705,8 @@ class Game {
     document.getElementById('endingStats').innerHTML =
       '戏剧张力: '+Math.round(st.tension||0)+'%<br>揭开秘密: '+(st.revealed_secrets||[]).length+' 个<br>节拍数: '+(st.beat||0);
     document.getElementById('endingOverlay').classList.remove('hidden');
+    this.isEnding = true;
+    this.clearSilenceTimer();
     this.enableInput(false);
   }
 

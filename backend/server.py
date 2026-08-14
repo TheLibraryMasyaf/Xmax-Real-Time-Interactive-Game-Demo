@@ -12,6 +12,8 @@ import os
 import sys
 import json
 import uuid
+import time
+import random
 import requests
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
@@ -20,6 +22,7 @@ from config import (
     XMAX_PERMANENT_API_KEY, XMAX_API_BASE,
     DEEPSEEK_API_KEY, DEEPSEEK_API_URL, DEEPSEEK_MODEL,
     HOST, PORT, DEBUG,
+    MAX_DIALOGUE_HISTORY, SESSION_TTL_SECONDS,
 )
 from character_system import CharacterSystem
 from drama_manager import DramaManager
@@ -32,6 +35,19 @@ CORS(app)
 
 # 全局游戏会话存储
 sessions: dict[str, dict] = {}
+
+
+def _cleanup_sessions():
+    """惰性清理：移除空闲超时的会话，避免内存无限增长"""
+    now = time.time()
+    expired = [
+        sid for sid, s in sessions.items()
+        if now - s.get("last_active", now) > SESSION_TTL_SECONDS
+    ]
+    for sid in expired:
+        sessions.pop(sid, None)
+    if expired:
+        print(f"[CLEANUP] 清理 {len(expired)} 个过期会话")
 
 # ============================================================
 # 核心：DeepSeek LLM 对话生成
@@ -118,7 +134,7 @@ def call_llm(system_prompt: str, user_message: str, history: list[dict],
     messages = [{"role": "system", "content": system_prompt}]
 
     # 添加对话历史
-    for h in history[-10:]:
+    for h in history[-MAX_DIALOGUE_HISTORY:]:
         messages.append({"role": h["role"], "content": h["content"]})
 
     messages.append({"role": "user", "content": user_message})
@@ -242,6 +258,20 @@ def _clean_dialogue_text(text: str) -> str:
     return cleaned
 
 
+def _dialogue_to_history_text(result: dict) -> str:
+    """把一轮结果转成干净的历史文本（角色名: 台词 + 舞台指导），供 LLM 读取"""
+    lines = []
+    dialogue = result.get("dialogue", {}) or {}
+    for name in ["林悦", "陈远"]:
+        line = dialogue.get(name)
+        if line:
+            lines.append(f"{name}: {_clean_dialogue_text(line)}")
+    sd = result.get("stage_direction")
+    if sd:
+        lines.append(f"[舞台指导] {sd}")
+    return "\n".join(lines)
+
+
 def _extract_speaker(dialogue: dict) -> str | None:
     """从对话结果中提取说话者"""
     for name in ["林悦", "陈远"]:
@@ -268,7 +298,7 @@ _MOVE_TARGET_KEYWORDS = {
     "回到": None,              # 回原位，按角色
     "返回": None,
     "原位": None,
-    "离开": None,              # 走向门/离开（用画面中央兜底）
+    "离开": "画面中央",         # 走向门/离开（用画面中央兜底）
 }
 _DEFAULT_MOVE_TARGETS = ["画面中央", "吧台位置", "沙发"]  # 兜底轮换
 
@@ -309,14 +339,6 @@ def _resolve_action_instructions(llm_action, stage_direction: str,
                     side = "左" if speaker == "林悦" else "右"
                     return f"{speaker}走回沙发{side}"
                 return f"{speaker}走到画面中央"
-
-    # 级别 3: 说话者默认动作（按节拍轮换目标，增加动感）
-    targets = _DEFAULT_MOVE_TARGETS
-    target = targets[beat % len(targets)]
-    if target == "沙发":
-        side = "左" if speaker == "林悦" else "右"
-        return f"{speaker}走向沙发{side}"
-    return f"{speaker}走向{target}"
 
     # 级别 3: 说话者默认动作（按节拍轮换目标，增加动感）
     targets = _DEFAULT_MOVE_TARGETS
@@ -383,6 +405,7 @@ def serve_index():
 @app.route("/api/game/init", methods=["GET"])
 def game_init():
     """初始化新游戏会话"""
+    _cleanup_sessions()
     session_id = str(uuid.uuid4())[:8]
     char_system = CharacterSystem()
     drama = DramaManager(char_system)
@@ -392,6 +415,7 @@ def game_init():
         "char_system": char_system,
         "drama": drama,
         "history": [],
+        "last_active": time.time(),
     }
 
     # 生成开场对话
@@ -400,7 +424,7 @@ def game_init():
     # 添加到历史
     sessions[session_id]["history"].append({
         "role": "assistant",
-        "content": json.dumps(opening, ensure_ascii=False),
+        "content": _dialogue_to_history_text(opening),
     })
 
     return jsonify(_build_response_payload(
@@ -446,7 +470,19 @@ def game_interact():
     if not player_input:
         return jsonify({"error": "请输入内容"}), 400
 
-    sess = sessions[session_id]
+    return jsonify(_run_turn(sessions[session_id], player_input))
+
+
+_SILENCE_INPUTS = [
+    "[玩家没有回应，只是安静地喝着酒，环顾四周]",
+    "[玩家沉默不语，似乎若有所思]",
+    "[一阵短暂的沉默。玩家没有接话，只是观察着两人]",
+]
+
+
+def _run_turn(sess: dict, player_input: str) -> dict:
+    """执行一轮对话：玩家输入 → LLM 生成 → 状态更新 → 历史记录，返回响应 payload"""
+    sess["last_active"] = time.time()
     char_system = sess["char_system"]
     drama = sess["drama"]
     history = sess["history"]
@@ -488,16 +524,28 @@ def game_interact():
     # 添加 NPC 回复到历史
     history.append({
         "role": "assistant",
-        "content": json.dumps(result, ensure_ascii=False),
+        "content": _dialogue_to_history_text(result),
     })
 
-    return jsonify(_build_response_payload(
+    return _build_response_payload(
         sess=sess,
         dialogue=result.get("dialogue", {}),
         stage_direction=result.get("stage_direction", ""),
         result=result,
         is_ending=is_ending,
-    ))
+    )
+
+
+@app.route("/api/game/tick", methods=["POST"])
+def game_tick():
+    """玩家沉默时的剧情自主推进（对标 Façade 的"沉默也是输入"）"""
+    data = request.get_json() or {}
+    session_id = data.get("session_id", "")
+    if not session_id or session_id not in sessions:
+        return jsonify({"error": "无效的会话 ID"}), 400
+
+    silence_input = random.choice(_SILENCE_INPUTS)
+    return jsonify(_run_turn(sessions[session_id], silence_input))
 
 
 @app.route("/api/game/state", methods=["GET"])
@@ -558,9 +606,10 @@ def scene_bg():
 
 @app.route("/api/scene/image/<char_name>", methods=["GET"])
 def scene_image_single(char_name):
-    """返回单角色场景图（客厅 + 单人全身），供双会话分屏方案使用
+    """【已废弃】返回单角色场景图（客厅 + 单人全身）。
 
-    关键：单人输入 + prompt 不提其他人 → 模型稳定生成 1 人，避免增殖。
+    原用于旧版"双会话分屏"方案；现游戏采用单屏单会话（/api/scene/image 返回两人合图），
+    此端点仅保留兜底，前端不再调用。
     """
     from flask import send_file
     import os as _os
@@ -637,5 +686,9 @@ def xmax_realtime_key():
 if __name__ == "__main__":
     print(f"🎭 AI 交互式戏剧游戏服务器启动中...")
     print(f"   地址: http://{HOST}:{PORT}")
+    if not DEEPSEEK_API_KEY:
+        print("⚠️  未配置 DeepSeek API Key（API_KEY_LLM.txt 为空），对话将使用本地 fallback")
+    if not XMAX_PERMANENT_API_KEY:
+        print("⚠️  未配置 Xmax API Key（API_KEY_XMAX.txt 为空），实时视频生成不可用")
     print(f"   请在浏览器中打开上述地址")
     app.run(host=HOST, port=PORT, debug=DEBUG)

@@ -8,6 +8,7 @@
 
 from dataclasses import dataclass, field
 from character_system import CharacterSystem, Character
+from config import DRAMA_BEATS_MAX
 
 
 @dataclass
@@ -31,16 +32,17 @@ class DramaManager:
         self._beat_memory: list[str] = []  # 已使用的节拍描述
 
     def get_narrative_phase(self) -> str:
-        """根据当前状态判断叙事阶段"""
+        """根据当前状态判断叙事阶段（阈值随 DRAMA_BEATS_MAX 缩放）"""
         beats = self.state.total_beats
+        total = max(DRAMA_BEATS_MAX, 1)
 
         if beats == 0:
             return "opening"       # 开场：进门寒暄
-        elif beats < 5:
+        elif beats < round(total * 0.33):
             return "affinity"      # 亲和力阶段：试探立场
-        elif beats < 10:
+        elif beats < round(total * 0.66):
             return "therapy"       # 治疗阶段：深挖问题
-        elif beats < 14:
+        elif beats < round(total * 0.93):
             return "climax"        # 高潮：秘密揭露 / 选择立场
         else:
             return "ending"        # 结局

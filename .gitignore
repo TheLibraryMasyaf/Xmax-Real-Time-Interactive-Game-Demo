@@ -21,3 +21,6 @@ node_modules/
 # ===== 日志 / 临时文件 =====
 *.log
 tmp/
+
+# 生成的预览图
+/game_preview.png
