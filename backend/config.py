@@ -36,6 +36,6 @@ PORT = 5050
 DEBUG = True
 
 # 游戏配置
-MAX_DIALOGUE_HISTORY = 20  # 保留最近 N 轮对话
+MAX_DIALOGUE_HISTORY = 40  # 保留最近 N 条消息（每轮对话约 2 条）
 DRAMA_BEATS_MAX = 15       # 每局最大节拍数
 SESSION_TTL_SECONDS = 30 * 60  # 会话空闲超时（秒），超时自动清理

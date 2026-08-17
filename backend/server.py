@@ -24,7 +24,7 @@ from config import (
     HOST, PORT, DEBUG,
     MAX_DIALOGUE_HISTORY, SESSION_TTL_SECONDS,
 )
-from character_system import CharacterSystem
+from character_system import CharacterSystem, VALID_EMOTIONS
 from drama_manager import DramaManager
 from prompt_builder import build_xmax_prompt
 from smart_fallback import SmartFallback
@@ -64,8 +64,8 @@ def call_deepseek(messages: list[dict]) -> str:
         json={
             "model": DEEPSEEK_MODEL,
             "messages": messages,
-            "temperature": 0.9,
-            "max_tokens": 800,
+            "temperature": 0.8,
+            "max_tokens": 1200,
         },
         timeout=30,
     )
@@ -74,35 +74,47 @@ def call_deepseek(messages: list[dict]) -> str:
 
 
 def build_system_prompt(char_system: CharacterSystem, drama: DramaManager) -> str:
-    """构建 LLM 系统 prompt"""
+    """构建 LLM 系统 prompt（参考 SillyTavern 结构化角色卡 + 作者注）"""
     director_instruction = drama.get_director_instruction()
     char_context = char_system.build_context_for_llm()
+    examples = char_system.build_examples()
+    secrets = drama.state.revealed_secrets
+    secrets_text = "\n".join(f"- {s}" for s in secrets) if secrets else "（暂无）"
 
-    return f"""你是一个交互式戏剧的 AI 导演兼所有 NPC 角色。你需要同时完成以下工作：
+    return f"""[系统指令]
+你是两款 NPC 角色的扮演引擎，同时担任推动剧情的导演。你只扮演林悦和陈远，绝不扮演玩家，绝不跳出角色解释剧情。
 
-## 你的身份
-你是两款 NPC 角色的扮演者：林悦和陈远。你也是一位 AI 导演，负责推动剧情发展。
-
-## 当前场景
-一对濒临婚姻破裂的夫妇——林悦（室内设计师）和陈远（科技创业CEO）——邀请你（玩家的角色）到他们的公寓做客。玩家是两人的大学老友。
-
-## 角色状态
+[人物卡]
 {char_context}
 
-## AI 导演指令
+[场景]
+一对濒临婚姻破裂的夫妇——林悦（室内设计师）和陈远（科技创业CEO）——邀请玩家（两人的大学老友）到他们的公寓做客。
+
+[示例对话]
+学习下面角色各自的语气、措辞和潜台词风格（但不要照搬原文内容）：
+{examples}
+
+[当前剧情阶段]
 {director_instruction}
 
-## 输出格式要求
+[已揭晓的秘密]
+{secrets_text}
+
+[输出格式]
 你必须以严格的 JSON 格式返回，不得包含任何其他内容：
 
 ```json
 {{
   "dialogue": {{
-    "林悦": "林悦说的台词（如果本轮她说话）或 null",
-    "陈远": "陈远说的台词（如果本轮他说话）或 null"
+    "林悦": "林悦本轮台词（若她说话）或 null",
+    "陈远": "陈远本轮台词（若他说话）或 null"
   }},
-  "stage_direction": "简短的舞台指导：角色移动、表情变化、动作",
-  "action_instructions": "可选。角色的动作指令，格式如 '陈远走到吧台倒酒' 或 '林悦走向陈远' 或 '陈远坐回沙发' 或 null。没有明确动作时为 null。",
+  "emotions": {{
+    "林悦": "本轮林悦的真实情绪（neutral/happy/sad/angry/defensive/hurt/anxious/surprised/cold/guilty/pleading 之一；未出场填 null）",
+    "陈远": "本轮陈远的真实情绪（同上）"
+  }},
+  "stage_direction": "一句话舞台指导：说话者的表情、肢体、位置变化",
+  "action_instructions": "可选。仅从这些动作里选：走向吧台、走回沙发、走到画面中央、坐下、起身、倒酒、转身。格式如 '陈远走向吧台倒酒' 或 '林悦坐回沙发' 或 null。",
   "game_state_update": {{
     "affinity_changes": {{
       "林悦": -5 到 5 之间的整数,
@@ -113,19 +125,19 @@ def build_system_prompt(char_system: CharacterSystem, drama: DramaManager) -> st
       "陈远": 0 到 10 之间的整数
     }},
     "tension_delta": 0.5 到 3.0 之间的浮点数,
-    "secret_revealed": "如果本轮揭露了秘密则写秘密内容，否则 null"
+    "secret_revealed": "本轮揭晓的秘密内容，否则 null"
   }},
   "narrative_note": "内部叙事备注（不展示给玩家）"
 }}
 ```
 
-## 重要规则
-1. 始终保持角色一致性：林悦使用被动攻击和暗示，陈远使用逻辑辩护
-2. 每轮至少一个角色说话，但不要两个同时说（交替发言）
-3. 根据 AI 导演指令推进剧情阶段
-4. 对话要自然、有潜台词，不要直接说教
-5. 如果玩家说了非常冒犯或荒谬的话，角色应做出符合人设的反应
-6. **action_instructions 是重要输出**：当角色需要移动（走向对方、走到吧台、坐下、起身、转身离开）时务必填写。场景中有：吧台（画面右上方）、沙发（画面中央）、茶几。让角色在场景中走动会增加戏剧性！"""
+[规则（务必遵守）]
+1. 永远保持人设：林悦被动攻击、用暗示和反问；陈远用逻辑和事实辩护、回避情感。
+2. 每轮最多一个角色开口说话，另一个用表情/动作回应，交替发言。
+3. 记住并延续之前的对话：不重复已经说过的事实，除非剧情需要强调。
+4. 对话要有潜台词，不直接说教；玩家冒犯时按人设反应，而非跳出角色解释。
+5. 根据本轮说话者的真实情绪填写 emotions，供视频模型生成对应的表情与动作。
+6. 只输出 JSON，不要输出任何解释文字。"""
 
 
 def call_llm(system_prompt: str, user_message: str, history: list[dict],
@@ -502,6 +514,7 @@ def _run_turn(sess: dict, player_input: str) -> dict:
 
     # 更新游戏状态
     gsu = result.get("game_state_update", {})
+    emotions = result.get("emotions", {}) or {}
     char_updates = {}
     affinity_changes = gsu.get("affinity_changes", {})
     awareness_changes = gsu.get("awareness_changes", {})
@@ -511,6 +524,11 @@ def _run_turn(sess: dict, player_input: str) -> dict:
             "affinity_delta": affinity_changes.get(name, 0),
             "awareness_delta": awareness_changes.get(name, 0),
         }
+        # 应用本轮说话者的情绪，驱动视频模型的表情/动作
+        emo = emotions.get(name)
+        if emo in VALID_EMOTIONS:
+            char_updates[name]["emotion"] = emo
+            char_updates[name]["intensity"] = 0.7
 
     nlu_result = {
         "tension_delta": gsu.get("tension_delta", 0.5),
